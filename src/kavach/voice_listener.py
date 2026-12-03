@@ -57,7 +57,6 @@ import scipy.io.wavfile as wav
 import scipy.ndimage
 import scipy.signal
 import sounddevice as sd
-import whisper
 from pydantic import BaseModel, Field
 
 # Ensure UTF-8 output on Windows terminal
@@ -326,6 +325,7 @@ class VoiceListener:
     def whisper_model(self):
         """Lazy-load Whisper model on first use."""
         if self._whisper_model is None:
+            import whisper
             self._whisper_model = whisper.load_model(self.model_size, device=self.device)
         return self._whisper_model
 
