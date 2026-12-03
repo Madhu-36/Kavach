@@ -56,8 +56,13 @@ import numpy as np
 import scipy.io.wavfile as wav
 import scipy.ndimage
 import scipy.signal
-import sounddevice as sd
 from pydantic import BaseModel, Field
+
+
+def _get_sounddevice():
+    """Import sounddevice lazily so headless environments do not fail on module load."""
+    import sounddevice as sd
+    return sd
 
 # Ensure UTF-8 output on Windows terminal
 if sys.platform == "win32":
@@ -334,6 +339,7 @@ class VoiceListener:
         dev = self.config.input_device
         if dev is None or isinstance(dev, int):
             return dev
+        sd = _get_sounddevice()
         dev_str = str(dev).lower()
         for idx, d in enumerate(sd.query_devices()):
             if d.get("max_input_channels", 0) > 0 and dev_str in d.get("name", "").lower():
@@ -453,6 +459,7 @@ class VoiceListener:
 
     def calibrate_ambient_noise(self, duration_sec: float = 1.0) -> float:
         """Measure ambient room noise to establish an adaptive speech threshold and noise profile."""
+        sd = _get_sounddevice()
         dev_idx = self.resolve_device_index()
         num_frames = int(duration_sec * self.config.samplerate)
         recording = sd.rec(
@@ -510,6 +517,7 @@ class VoiceListener:
         dev_idx = self.resolve_device_index()
 
         # Open non-blocking audio input stream
+        sd = _get_sounddevice()
         with sd.InputStream(
             samplerate=samplerate,
             channels=self.config.channels,
@@ -701,6 +709,7 @@ class VoiceListener:
     def diagnose_microphone(self, duration_sec: float = 3.0) -> dict[str, Any]:
         """Acoustic diagnostic to analyze microphone noise floor, speech peak, SNR, and clipping risk."""
         print(f"🔍 Analyzing microphone for {duration_sec}s. Please speak a test sentence...")
+        sd = _get_sounddevice()
         dev_idx = self.resolve_device_index()
         num_frames = int(duration_sec * self.config.samplerate)
         recording = sd.rec(
