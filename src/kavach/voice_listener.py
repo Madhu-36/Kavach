@@ -414,8 +414,9 @@ class VoiceListener:
             floor = self.config.spectral_floor * noise_mag
             clean_mag = np.maximum(subtracted, floor)
 
-            # Frequency-domain gain smoothing to eliminate musical noise
-            gain = clean_mag / (mag + 1e-8)
+            # Frequency-domain gain smoothing to eliminate musical noise (clamp gain <= 1.0
+            # so floor clamping on near-zero bins never leaks >1x amplification to neighbors)
+            gain = np.clip(clean_mag / (mag + 1e-8), 0.0, 1.0)
             gain_smoothed = scipy.ndimage.uniform_filter1d(gain, size=3, axis=0)
 
             # Reconstruct clean audio
