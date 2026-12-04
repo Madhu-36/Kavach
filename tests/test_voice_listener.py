@@ -242,10 +242,11 @@ class TestAdvancedDSPAndDiagnostics:
         assert listener.resolve_device_index() is None
 
     def test_diagnose_microphone_mock(self, listener):
-        with patch("sounddevice.rec") as mock_rec:
-            # Mock 3 seconds of clean sine wave
-            mock_data = (np.sin(np.linspace(0, 50, 48000)) * 10000).astype(np.int16).reshape(-1, 1)
-            mock_rec.return_value = mock_data
+        mock_sd = MagicMock()
+        # Mock 3 seconds of clean sine wave
+        mock_data = (np.sin(np.linspace(0, 50, 48000)) * 10000).astype(np.int16).reshape(-1, 1)
+        mock_sd.rec.return_value = mock_data
+        with patch("kavach.voice_listener._get_sounddevice", return_value=mock_sd):
             diag = listener.diagnose_microphone(duration_sec=3.0)
 
             assert "snr_db" in diag

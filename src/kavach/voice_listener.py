@@ -56,9 +56,13 @@ import numpy as np
 import scipy.io.wavfile as wav
 import scipy.ndimage
 import scipy.signal
-import sounddevice as sd
-import whisper
 from pydantic import BaseModel, Field
+
+
+def _get_sounddevice():
+    """Import sounddevice lazily so headless environments do not fail on module load."""
+    import sounddevice as sd
+    return sd
 
 # Ensure UTF-8 output on Windows terminal
 if sys.platform == "win32":
@@ -326,6 +330,7 @@ class VoiceListener:
     def whisper_model(self):
         """Lazy-load Whisper model on first use."""
         if self._whisper_model is None:
+            import whisper
             self._whisper_model = whisper.load_model(self.model_size, device=self.device)
         return self._whisper_model
 
@@ -334,6 +339,7 @@ class VoiceListener:
         dev = self.config.input_device
         if dev is None or isinstance(dev, int):
             return dev
+        sd = _get_sounddevice()
         dev_str = str(dev).lower()
         for idx, d in enumerate(sd.query_devices()):
             if d.get("max_input_channels", 0) > 0 and dev_str in d.get("name", "").lower():
@@ -408,8 +414,9 @@ class VoiceListener:
             floor = self.config.spectral_floor * noise_mag
             clean_mag = np.maximum(subtracted, floor)
 
-            # Frequency-domain gain smoothing to eliminate musical noise
-            gain = clean_mag / (mag + 1e-8)
+            # Frequency-domain gain smoothing to eliminate musical noise (clamp gain <= 1.0
+            # so floor clamping on near-zero bins never leaks >1x amplification to neighbors)
+            gain = np.clip(clean_mag / (mag + 1e-8), 0.0, 1.0)
             gain_smoothed = scipy.ndimage.uniform_filter1d(gain, size=3, axis=0)
 
             # Reconstruct clean audio
@@ -453,6 +460,7 @@ class VoiceListener:
 
     def calibrate_ambient_noise(self, duration_sec: float = 1.0) -> float:
         """Measure ambient room noise to establish an adaptive speech threshold and noise profile."""
+        sd = _get_sounddevice()
         dev_idx = self.resolve_device_index()
         num_frames = int(duration_sec * self.config.samplerate)
         recording = sd.rec(
@@ -510,6 +518,7 @@ class VoiceListener:
         dev_idx = self.resolve_device_index()
 
         # Open non-blocking audio input stream
+        sd = _get_sounddevice()
         with sd.InputStream(
             samplerate=samplerate,
             channels=self.config.channels,
@@ -701,6 +710,7 @@ class VoiceListener:
     def diagnose_microphone(self, duration_sec: float = 3.0) -> dict[str, Any]:
         """Acoustic diagnostic to analyze microphone noise floor, speech peak, SNR, and clipping risk."""
         print(f"🔍 Analyzing microphone for {duration_sec}s. Please speak a test sentence...")
+        sd = _get_sounddevice()
         dev_idx = self.resolve_device_index()
         num_frames = int(duration_sec * self.config.samplerate)
         recording = sd.rec(
