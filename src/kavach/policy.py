@@ -277,3 +277,29 @@ def check_replay(nonce: str, used_nonces: frozenset[str]) -> Decision | None:
             f"Nonce '{nonce}' has already been used",
         )
     return None
+
+
+# ---------------------------------------------------------------------------
+# 11. Sliding-window velocity limit
+# ---------------------------------------------------------------------------
+
+
+def check_velocity_limit(
+    amount_paise: int,
+    recent_txns: list[tuple[float, int]],
+    velocity_limit_paise: Optional[int],
+    window_seconds: float = 60.0,
+    now: Optional[float] = None,
+) -> Decision | None:
+    """Enforce a maximum cumulative spend within a sliding time window."""
+    if velocity_limit_paise is None or velocity_limit_paise <= 0:
+        return None
+    current_ts = now if now is not None else time.time()
+    cutoff = current_ts - window_seconds
+    window_spend = sum(amt for ts, amt in recent_txns if ts >= cutoff)
+    if window_spend + amount_paise > velocity_limit_paise:
+        return Decision.deny(
+            ReasonCode.VELOCITY_LIMIT_EXCEEDED,
+            f"Sliding {int(window_seconds)}s spend velocity limit exceeded",
+        )
+    return None

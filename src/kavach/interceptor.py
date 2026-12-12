@@ -9,6 +9,7 @@ Hardened for Phase 3:
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Optional
 
@@ -33,6 +34,7 @@ from kavach.policy import (
     check_signature_and_algorithm,
     check_time_window,
     check_txn_count,
+    check_velocity_limit,
 )
 
 
@@ -49,6 +51,8 @@ class KavachInterceptor:
         interceptor_private_key: Optional[Ed25519PrivateKey] = None,
         root_mandate_token: Optional[str] = None,
         root_user_public_key: Optional[Ed25519PublicKey] = None,
+        velocity_limit_paise: Optional[int] = None,
+        velocity_window_seconds: float = 60.0,
     ) -> None:
         self._public_key = public_key
         self._mandate_token = mandate_token
@@ -59,6 +63,9 @@ class KavachInterceptor:
         self._interceptor_private_key = interceptor_private_key
         self._root_mandate_token = root_mandate_token
         self._root_user_public_key = root_user_public_key
+        self._velocity_limit_paise = velocity_limit_paise
+        self._velocity_window_seconds = velocity_window_seconds
+        self._recent_txns: list[tuple[float, int]] = []
 
     @property
     def mandate_token(self) -> str:
@@ -139,6 +146,14 @@ class KavachInterceptor:
             count = self._ledger.get_count(claims.jti)
             err_count = check_txn_count(count, mandate.max_txn_count)
 
+            # 11. Sliding-window velocity check
+            err_velocity = check_velocity_limit(
+                amount_paise=request.amount_paise,
+                recent_txns=self._recent_txns,
+                velocity_limit_paise=self._velocity_limit_paise,
+                window_seconds=self._velocity_window_seconds,
+            )
+
             # Collect all failures
             all_checks = [
                 err_time,
@@ -150,6 +165,7 @@ class KavachInterceptor:
                 err_budget,
                 err_count,
                 err_replay,
+                err_velocity,
             ]
             failures: list[tuple[ReasonCode, str]] = [
                 (err.reason_code, err.message) for err in all_checks if err is not None
@@ -258,6 +274,11 @@ class KavachInterceptor:
 
             if request.nonce:
                 self._used_nonces.add(request.nonce)
+
+            now_ts = time.time()
+            cutoff = now_ts - self._velocity_window_seconds
+            self._recent_txns = [t for t in self._recent_txns if t[0] >= cutoff]
+            self._recent_txns.append((now_ts, request.amount_paise))
 
             self._log(request, decision, claims.jti, approval_ticket_id=ticket_id)
             return decision, claims

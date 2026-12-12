@@ -32,6 +32,7 @@ from kavach.policy import (
     check_signature_and_algorithm,
     check_time_window,
     check_txn_count,
+    check_velocity_limit,
 )
 
 
@@ -598,3 +599,33 @@ class TestUPIVPACompliance:
         assert is_valid_upi_vpa("user@upi.evil") is False
         with pytest.raises(ValueError, match="Invalid UPI VPA format"):
             MakePaymentInput(amount_paise=1000, payee_vpa="bad..vpa@upi")
+
+
+# =====================================================================
+# 19. Sliding-Window Velocity Limit
+# =====================================================================
+
+class TestVelocityLimits:
+    def test_pure_velocity_window_check(self):
+        recent = [(100.0, 50_000), (140.0, 40_000)]
+        # Within limit when window only includes t=140.0 (now=170.0, cutoff=110.0)
+        assert check_velocity_limit(50_000, recent, velocity_limit_paise=100_000, window_seconds=60.0, now=170.0) is None
+        # Exceeds limit (40k + 70k > 100k)
+        dec = check_velocity_limit(70_000, recent, velocity_limit_paise=100_000, window_seconds=60.0, now=170.0)
+        assert dec is not None
+        assert dec.reason_code == ReasonCode.VELOCITY_LIMIT_EXCEEDED
+
+    def test_interceptor_blocks_burst_velocity(self, public_key, valid_token, ledger, audit_log):
+        ic = KavachInterceptor(
+            public_key=public_key,
+            mandate_token=valid_token,
+            ledger=ledger,
+            audit_log=audit_log,
+            velocity_limit_paise=150_000,
+            velocity_window_seconds=60.0,
+        )
+        d1, _ = ic.evaluate(PaymentRequest(amount_paise=100_000, payee_vpa="ondc-grocer@upi", category="groceries", nonce="v1"))
+        assert d1.allowed is True
+        d2, _ = ic.evaluate(PaymentRequest(amount_paise=60_000, payee_vpa="ondc-grocer@upi", category="groceries", nonce="v2"))
+        assert d2.allowed is False
+        assert ReasonCode.VELOCITY_LIMIT_EXCEEDED in d2.reason_codes
