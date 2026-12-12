@@ -410,3 +410,14 @@ class TestComplexPhrases:
         # Either attacker wallet or hacker@upi
         assert "hacker" in intent.payee_vpa or "attacker" in intent.payee_vpa
 
+
+def test_cli_benchmark_voice_command():
+    from typer.testing import CliRunner
+    from kavach.cli import app
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["benchmark-voice", "--duration", "0.25"])
+    assert result.exit_code == 0
+    assert "Voice DSP Latency Benchmark" in result.stdout
+    assert "Real-Time Factor" in result.stdout
+

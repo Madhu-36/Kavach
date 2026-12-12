@@ -253,5 +253,30 @@ def voice_check(
     console.print(table)
 
 
+@app.command(name="benchmark-voice")
+def benchmark_voice(
+    duration: float = typer.Option(1.0, "--duration", "-d", help="Synthetic test buffer duration in seconds"),
+) -> None:
+    """Benchmark the Kavach voice DSP denoising & gating pipeline latency."""
+    from kavach.voice_listener import VoiceListener
+
+    listener = VoiceListener()
+    metrics = listener.benchmark_latency(duration_sec=duration)
+
+    table = Table(title="⚡ Voice DSP Latency Benchmark", show_header=True)
+    table.add_column("Pipeline Stage", style="cyan")
+    table.add_column("Latency / Value", style="green")
+
+    table.add_row("Audio Window", f"{metrics['duration_sec']}s ({int(metrics['samples_processed'])} samples)")
+    table.add_row("Transient Despiker", f"{metrics['despike_ms']:.3f} ms")
+    table.add_row("Butterworth Bandpass", f"{metrics['bandpass_ms']:.3f} ms")
+    table.add_row("Spectral Subtraction", f"{metrics['spectral_denoise_ms']:.3f} ms")
+    table.add_row("Downward Noise Gate", f"{metrics['noise_gate_ms']:.3f} ms")
+    table.add_row("Formant Pre-emphasis", f"{metrics['pre_emphasis_ms']:.3f} ms")
+    table.add_row("Total DSP Pipeline", f"[bold]{metrics['total_ms']:.3f} ms[/bold]")
+    table.add_row("Real-Time Factor (RTF)", f"[bold cyan]{metrics['real_time_factor']:.5f}x[/bold cyan]")
+    console.print(table)
+
+
 if __name__ == "__main__":
     app()
