@@ -5,9 +5,35 @@ Hardened for Phase 2: extra='forbid', strict input validation, and signed approv
 from __future__ import annotations
 
 import enum
+import re
+from decimal import Decimal
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+UPI_VPA_REGEX = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.\-_]{1,254}@[a-zA-Z]{2,64}$")
+MAX_UPI_VPA_LENGTH = 255
+
+
+def is_valid_upi_vpa(vpa: str) -> bool:
+    """Validate UPI Virtual Payment Address against NPCI syntax and length bounds."""
+    if not isinstance(vpa, str):
+        return False
+    if not vpa or len(vpa) > MAX_UPI_VPA_LENGTH:
+        return False
+    if vpa != vpa.strip() or any(ch.isspace() for ch in vpa):
+        return False
+    if ".." in vpa or vpa.count("@") != 1:
+        return False
+    return bool(UPI_VPA_REGEX.match(vpa))
+
+
+def validate_upi_vpa(vpa: str) -> str:
+    """Validate and return a clean UPI VPA, or raise ValueError."""
+    if not is_valid_upi_vpa(vpa):
+        raise ValueError(f"Invalid UPI VPA format: {vpa!r}")
+    return vpa
 
 
 class MandateSpec(BaseModel):
@@ -142,6 +168,11 @@ class MakePaymentInput(BaseModel):
     category: str = "groceries"
 
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("payee_vpa")
+    @classmethod
+    def validate_payee_vpa_format(cls, v: str) -> str:
+        return validate_upi_vpa(v)
 
     @field_validator("amount_paise", mode="before")
     @classmethod

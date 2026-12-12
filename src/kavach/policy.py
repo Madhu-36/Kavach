@@ -14,7 +14,7 @@ from typing import Any, Optional
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from kavach.models import Decision, MandateClaims, ReasonCode
+from kavach.models import Decision, MandateClaims, ReasonCode, is_valid_upi_vpa
 
 
 # ---------------------------------------------------------------------------
@@ -109,9 +109,6 @@ def check_revocation(jti: str, revoked_jtis: frozenset[str]) -> Decision | None:
 # 4. Payee allowlist (Strict Canonicalization)
 # ---------------------------------------------------------------------------
 
-# Strict UPI VPA pattern: username@bankhandle (e.g. ondc-grocer@upi)
-_VPA_REGEX = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$")
-
 
 def check_payee(payee_vpa: str, allowed_payees: list[str]) -> Decision | None:
     """Check if payee is in the mandate's allowed list.
@@ -129,8 +126,8 @@ def check_payee(payee_vpa: str, allowed_payees: list[str]) -> Decision | None:
             f"Payee VPA '{payee_vpa}' contains invalid leading/trailing whitespace",
         )
 
-    # Validate UPI syntax
-    if not _VPA_REGEX.match(payee_vpa):
+    # Validate UPI syntax & NPCI length bounds
+    if not is_valid_upi_vpa(payee_vpa):
         return Decision.deny(
             ReasonCode.PAYEE_NOT_ALLOWED,
             f"Payee VPA '{payee_vpa}' is not a syntactically valid UPI address",

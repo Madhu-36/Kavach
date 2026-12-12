@@ -13,7 +13,14 @@ from kavach.interceptor import KavachInterceptor
 from kavach.issuer import generate_keypair, public_key_to_pem, sign_mandate
 from kavach.ledger import Ledger
 from kavach.audit import AuditLog
-from kavach.models import Decision, MandateSpec, PaymentRequest, ReasonCode
+from kavach.models import (
+    Decision,
+    MakePaymentInput,
+    MandateSpec,
+    PaymentRequest,
+    ReasonCode,
+    is_valid_upi_vpa,
+)
 from kavach.policy import (
     check_amount,
     check_budget,
@@ -573,3 +580,21 @@ class TestMultiReasonDenial:
         all_codes = [decision.reason_code] + decision.reason_codes
         assert ReasonCode.PAYEE_NOT_ALLOWED in all_codes
         assert ReasonCode.AMOUNT_EXCEEDS_PER_TXN_LIMIT in all_codes
+
+
+# =====================================================================
+# 18. Strict UPI VPA NPCI Compliance
+# =====================================================================
+
+class TestUPIVPACompliance:
+    def test_valid_vpa_formats(self):
+        assert is_valid_upi_vpa("ondc-grocer@upi") is True
+        assert is_valid_upi_vpa("merchant.123@okicici") is True
+
+    def test_rejects_oversized_or_malformed_vpa(self):
+        assert is_valid_upi_vpa("a" * 252 + "@upi") is False  # > 255 chars
+        assert is_valid_upi_vpa("user..name@upi") is False
+        assert is_valid_upi_vpa(".leadingdot@upi") is False
+        assert is_valid_upi_vpa("user@upi.evil") is False
+        with pytest.raises(ValueError, match="Invalid UPI VPA format"):
+            MakePaymentInput(amount_paise=1000, payee_vpa="bad..vpa@upi")
