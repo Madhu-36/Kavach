@@ -184,3 +184,22 @@ class TestKavachClientRetries:
 
         lc_specs = export_langchain_tool_specs()
         assert lc_specs["make_upi_payment"]["args_schema"]["additionalProperties"] is False
+
+    def test_client_health_check_probe(self):
+        import httpx
+        from kavach.client import KavachClient
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/health":
+                return httpx.Response(200, json={"status": "ok", "configured": True})
+            if request.url.path.startswith("/balance/"):
+                return httpx.Response(200, json={"vpa": "user@upi", "balance_paise": 500000})
+            return httpx.Response(404)
+
+        client = KavachClient(http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+        probe = client.health_check()
+        assert probe["interceptor_ok"] is True
+        assert probe["interceptor_configured"] is True
+        assert probe["gateway_ok"] is True
+        assert probe["balance_paise"] == 500000
+        assert probe["errors"] == []

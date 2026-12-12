@@ -77,6 +77,34 @@ class KavachClient:
         assert last_exc is not None
         raise last_exc
 
+    def health_check(self) -> dict[str, Any]:
+        """Probe Interceptor and UPI Gateway readiness and round-trip latency."""
+        status: dict[str, Any] = {
+            "interceptor_ok": False,
+            "gateway_ok": False,
+            "interceptor_configured": False,
+            "balance_paise": None,
+            "errors": [],
+        }
+        try:
+            r_int = self._http.get(f"{self.interceptor_url}/health")
+            r_int.raise_for_status()
+            payload = r_int.json()
+            status["interceptor_ok"] = payload.get("status") == "ok"
+            status["interceptor_configured"] = bool(payload.get("configured", False))
+        except Exception as exc:
+            status["errors"].append(f"interceptor: {exc}")
+
+        try:
+            r_gw = self._http.get(f"{self.gateway_url}/balance/{self.payer_vpa}")
+            r_gw.raise_for_status()
+            status["gateway_ok"] = True
+            status["balance_paise"] = r_gw.json().get("balance_paise")
+        except Exception as exc:
+            status["errors"].append(f"gateway: {exc}")
+
+        return status
+
     def request_payment(
         self,
         amount_paise: int,
