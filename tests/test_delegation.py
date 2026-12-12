@@ -17,6 +17,7 @@ from kavach.delegation import (
     issue_sub_mandate,
     validate_attenuation,
     verify_delegation_chain,
+    verify_multi_hop_chain,
 )
 from kavach.interceptor import KavachInterceptor
 from kavach.issuer import generate_keypair, sign_mandate
@@ -383,4 +384,53 @@ class TestInterceptorDelegationEnforcement:
         assert decision.allowed is False
         assert decision.reason_code == ReasonCode.BUDGET_EXHAUSTED
         assert "root parent budget" in decision.message
+
+    def test_multi_hop_chain_and_depth_limit(self, keys, root_mandate):
+        root_token, _ = root_mandate
+        hop1_spec = SubMandateSpec(
+            purpose="Hop 1",
+            allowed_payees=["courier@upi", "merchant@upi"],
+            allowed_categories=["logistics"],
+            per_txn_limit_paise=20_000,
+            total_budget_paise=100_000,
+            max_txn_count=5,
+        )
+        hop1 = issue_sub_mandate(
+            keys["parent_priv"], root_token, "hop1_agent", hop1_spec, validity_seconds=600, parent_depth=0
+        )
+
+        hop2_spec = SubMandateSpec(
+            purpose="Hop 2",
+            allowed_payees=["courier@upi"],
+            allowed_categories=["logistics"],
+            per_txn_limit_paise=10_000,
+            total_budget_paise=50_000,
+            max_txn_count=2,
+        )
+        hop2 = issue_sub_mandate(
+            keys["child_priv"], hop1, "hop2_agent", hop2_spec, validity_seconds=300, parent_depth=1
+        )
+
+        ok, err, leaf = verify_multi_hop_chain(
+            [root_token, hop1, hop2],
+            [keys["user_pub"], keys["parent_pub"], keys["child_pub"]],
+            max_depth=2,
+        )
+        assert ok is True
+        assert err is None
+        assert leaf is not None and leaf["sub"] == "hop2_agent"
+
+        # Depth > max_depth must fail closed
+        ok_over, err_over, _ = verify_multi_hop_chain(
+            [root_token, hop1, hop2],
+            [keys["user_pub"], keys["parent_pub"], keys["child_pub"]],
+            max_depth=1,
+        )
+        assert ok_over is False
+        assert "exceeds max_depth=1" in (err_over or "")
+
+        with pytest.raises(DelegationAttenuationError, match="exceeds maximum allowed depth"):
+            issue_sub_mandate(
+                keys["child_priv"], hop1, "too_deep", hop2_spec, validity_seconds=300, max_depth=1, parent_depth=1
+            )
 

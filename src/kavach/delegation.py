@@ -32,8 +32,11 @@ from kavach.issuer import sign_mandate
 from kavach.models import Decision, MandateClaims, MandateSpec, PaymentRequest, ReasonCode
 
 
+MAX_DELEGATION_DEPTH = 3
+
+
 class DelegationAttenuationError(ValueError):
-    """Raised when a sub-mandate attempts to widen parental scope."""
+    """Raised when a sub-mandate attempts to widen parental scope or exceed max depth."""
 
 
 class SubMandateSpec(BaseModel):
@@ -105,8 +108,16 @@ def issue_sub_mandate(
     child_agent_id: str,
     child_spec: SubMandateSpec,
     validity_seconds: int = 600,
+    max_depth: int = MAX_DELEGATION_DEPTH,
+    parent_depth: int = 0,
 ) -> str:
     """Issue an attenuated sub-mandate signed by the parent agent."""
+    next_depth = parent_depth + 1
+    if next_depth > max_depth:
+        raise DelegationAttenuationError(
+            f"Delegation depth {next_depth} exceeds maximum allowed depth {max_depth}"
+        )
+
     parent_payload = jwt.decode(parent_mandate_token, options={"verify_signature": False})
     root_spec = MandateSpec(**parent_payload["mandate"])
     root_exp = parent_payload["exp"]
@@ -177,3 +188,51 @@ def verify_delegation_chain(
         return False, str(att_err), None
 
     return True, None, child_payload
+
+
+def verify_multi_hop_chain(
+    tokens: list[str],
+    public_keys: list[Ed25519PublicKey],
+    max_depth: int = MAX_DELEGATION_DEPTH,
+) -> tuple[bool, Optional[str], Optional[dict]]:
+    """Verify an ordered delegation chain [root, hop1, ..., leaf] with depth cap and monotonic attenuation."""
+    if not tokens or len(tokens) != len(public_keys):
+        return False, "Mismatched token chain and signer public key chain lengths", None
+
+    depth = len(tokens) - 1
+    if depth > max_depth:
+        return False, f"Delegation chain depth {depth} exceeds max_depth={max_depth}", None
+
+    decoded_hops: list[dict] = []
+    for idx, (tok, pub_key) in enumerate(zip(tokens, public_keys)):
+        req_claims = ["iss", "sub", "jti", "nbf", "exp", "mandate"]
+        if idx > 0:
+            req_claims.append("parent_jti")
+        try:
+            payload = jwt.decode(
+                tok,
+                pub_key,
+                algorithms=["EdDSA"],
+                options={"require": req_claims},
+            )
+            spec = MandateSpec(**payload["mandate"])
+        except Exception as exc:
+            return False, f"Hop {idx} signature or payload invalid: {exc}", None
+
+        if idx > 0:
+            prev_payload, prev_spec = decoded_hops[-1], MandateSpec(**decoded_hops[-1]["mandate"])
+            if payload.get("parent_jti") != prev_payload["jti"]:
+                return False, f"Hop {idx} parent_jti mismatch", None
+            try:
+                validate_attenuation(
+                    prev_spec,
+                    SubMandateSpec(**spec.model_dump()),
+                    prev_payload["exp"],
+                    payload["exp"],
+                )
+            except DelegationAttenuationError as att_err:
+                return False, f"Hop {idx} attenuation violation: {att_err}", None
+
+        decoded_hops.append(payload)
+
+    return True, None, decoded_hops[-1]
