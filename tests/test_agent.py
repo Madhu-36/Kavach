@@ -164,3 +164,23 @@ class TestKavachClientRetries:
         allowed = asyncio.run(async_pay(amount_paise=5000, payee_vpa="ondc-grocer@upi"))
         assert allowed == {"paid": 5000, "to": "ondc-grocer@upi"}
         assert invoked["count"] == 1
+
+    def test_portable_tool_specs_exclude_secrets_and_enforce_strict_schema(self):
+        from kavach.tool_specs import (
+            export_autogen_tools,
+            export_langchain_tool_specs,
+            export_openai_tools,
+        )
+
+        openai_tools = export_openai_tools()
+        assert len(openai_tools) == 2
+        pay_fn = openai_tools[1]["function"]
+        assert pay_fn["name"] == "make_upi_payment"
+        assert pay_fn["parameters"]["additionalProperties"] is False
+        assert "mandate_token" not in pay_fn["parameters"]["properties"]
+
+        autogen_tools = export_autogen_tools()
+        assert [t["name"] for t in autogen_tools] == ["search_ondc_store", "make_upi_payment"]
+
+        lc_specs = export_langchain_tool_specs()
+        assert lc_specs["make_upi_payment"]["args_schema"]["additionalProperties"] is False
