@@ -274,6 +274,26 @@ class TestAdvancedDSPAndDiagnostics:
         # Pause frame should be attenuated by ~22 dB
         assert np.sqrt(np.mean(pause_gated**2)) < np.sqrt(np.mean(noise**2)) * 0.2
 
+    def test_hotword_detection(self):
+        config = AudioConfig(hotwords=["kavach", "hey kavach"])
+        listener = VoiceListener(config=config)
+        intent = listener.parse_payment_intent("hey kavach pay 500 rupees to grocer")
+        assert intent.has_wake_word is True
+        assert intent.action == "make_payment"
+
+    def test_wake_word_required_blocks_unauthorized_speech(self):
+        config = AudioConfig(hotwords=["kavach"], wake_word_required=True)
+        listener = VoiceListener(config=config)
+        # Without wake word: should be ignored
+        intent_no_wake = listener.parse_payment_intent("pay 500 rupees to grocer")
+        assert intent_no_wake.action == "unknown"
+        assert "Required wake word not detected" in intent_no_wake.note
+
+        # With wake word: should be approved
+        intent_wake = listener.parse_payment_intent("kavach pay 500 rupees to grocer")
+        assert intent_wake.action == "make_payment"
+        assert intent_wake.has_wake_word is True
+
 
 
 

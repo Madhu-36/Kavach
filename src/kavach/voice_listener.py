@@ -49,7 +49,7 @@ import re
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
 import numpy as np
@@ -86,6 +86,7 @@ class SpokenPaymentIntent(BaseModel):
     note: str = Field("", description="Transaction purpose or note")
     raw_transcript: str = Field("", description="Exact words transcribed from voice")
     confidence: float = Field(1.0, description="Estimated transcription confidence")
+    has_wake_word: bool = Field(False, description="Whether an authorized wake-word/hotword was detected")
 
     def summary(self) -> str:
         """Formatted human-readable summary of the intent."""
@@ -122,6 +123,9 @@ class AudioConfig:
     enable_despiker: bool = True        # Enable keystroke/click transient despiker
     input_device: Optional[int | str] = None  # Specific audio input device
     save_capture_dir: Optional[str] = "recordings"  # Path to persist WAV audio captures
+    hotwords: list[str] = field(default_factory=lambda: ["kavach", "pay", "authorize"])  # Wake words
+    custom_vocabulary: list[str] = field(default_factory=list)  # Extra domain entities
+    wake_word_required: bool = False   # If True, command ignored unless hotword present
 
 
 # Vocabulary dictionaries for spoken numerals
@@ -330,7 +334,10 @@ class VoiceListener:
     def whisper_model(self):
         """Lazy-load Whisper model on first use."""
         if self._whisper_model is None:
-            import whisper
+            try:
+                import whisper
+            except (ImportError, Exception) as exc:
+                raise RuntimeError("Whisper is not available in the current environment.") from exc
             self._whisper_model = whisper.load_model(self.model_size, device=self.device)
         return self._whisper_model
 
@@ -671,10 +678,12 @@ class VoiceListener:
     def _transcribe_whisper(self, audio_float32: np.ndarray) -> str:
         """Transcribe using local Whisper model with acoustic prompt biasing and temperature ladder."""
         # Domain vocabulary biasing prompt
+        extra_vocab = ", ".join(self.config.custom_vocabulary) if self.config.custom_vocabulary else ""
         initial_prompt = (
             "Kavach secure UPI agent payment mandate: pay rupees paise to merchant, "
             "ondc-grocer@upi, delivery-rider@upi, bescom-utility@upi, apollo-pharmacy@upi, "
-            "send money, check balance, account, transfer, paise."
+            "send money, check balance, account, transfer, paise"
+            + (f", {extra_vocab}." if extra_vocab else ".")
         )
         result = self.whisper_model.transcribe(
             audio_float32,
@@ -768,6 +777,20 @@ class VoiceListener:
         )
 
         if not raw:
+            return intent
+
+        # Detect hotwords/wake-words
+        has_hotword = False
+        if self.config.hotwords:
+            for hw in self.config.hotwords:
+                if re.search(rf"\b{re.escape(hw.lower())}\b", lower):
+                    has_hotword = True
+                    break
+        intent.has_wake_word = has_hotword
+
+        if self.config.wake_word_required and not has_hotword:
+            intent.action = "unknown"
+            intent.note = "Ignored: Required wake word not detected"
             return intent
 
         # 1. Detect Action Type
