@@ -16,8 +16,9 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import urllib.parse
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -127,4 +128,50 @@ def verify_escalation_ticket(
 def check_step_up_required(amount_paise: int, threshold_paise: int) -> bool:
     """Return True if amount strictly exceeds threshold."""
     return amount_paise > threshold_paise
+
+
+def build_escalation_qr_payload(
+    challenge: EscalationChallenge,
+    payee_name: str = "Kavach Verified Merchant",
+) -> str:
+    """Encode a step-up EscalationChallenge as an NPCI-compatible upi://pay QR URI."""
+    rupees_str = f"{challenge.amount_paise / 100:.2f}"
+    query = urllib.parse.urlencode(
+        {
+            "pa": challenge.payee_vpa,
+            "pn": payee_name,
+            "tr": challenge.challenge_id,
+            "am": rupees_str,
+            "cu": "INR",
+            "tn": challenge.reason,
+            "exp": str(challenge.exp),
+        }
+    )
+    return f"upi://pay?{query}"
+
+
+def parse_escalation_qr_payload(uri: str) -> dict[str, Any]:
+    """Decode and validate an out-of-band step-up QR URI into structured parameters."""
+    parsed = urllib.parse.urlparse(uri)
+    if parsed.scheme != "upi" or parsed.netloc != "pay":
+        raise ValueError(f"Unsupported escalation QR URI scheme: {uri!r}")
+
+    params = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
+    required = ("pa", "tr", "am", "cu")
+    missing = [k for k in required if k not in params or not params[k][0]]
+    if missing:
+        raise ValueError(f"Missing required UPI QR fields: {missing}")
+
+    from kavach.models import CurrencyConversion
+
+    amount_paise = CurrencyConversion.rupees_to_paise(params["am"][0])
+    return {
+        "payee_vpa": params["pa"][0],
+        "payee_name": params.get("pn", [""])[0],
+        "challenge_id": params["tr"][0],
+        "amount_paise": amount_paise,
+        "currency": params["cu"][0],
+        "reason": params.get("tn", [""])[0],
+        "exp": int(params["exp"][0]) if "exp" in params else None,
+    }
 

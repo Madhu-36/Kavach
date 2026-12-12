@@ -15,9 +15,11 @@ import pytest
 
 from kavach.consent import (
     EscalationChallenge,
+    build_escalation_qr_payload,
     check_step_up_required,
     generate_mandate_preview,
     issue_escalation_ticket,
+    parse_escalation_qr_payload,
     verify_escalation_ticket,
 )
 from kavach.issuer import generate_keypair
@@ -237,4 +239,23 @@ class TestStepUpEscalation:
         assert check_step_up_required(threshold, threshold) is False
         assert check_step_up_required(threshold + 1, threshold) is True
         assert check_step_up_required(250_000, threshold) is True
+
+    def test_escalation_qr_payload_roundtrip_and_validation(self):
+        challenge = EscalationChallenge(
+            challenge_id="chal-qr-99",
+            amount_paise=250_050,
+            payee_vpa="ondc-grocer@upi",
+            reason="High-value grocery order",
+            exp=1999999999,
+        )
+        qr_uri = build_escalation_qr_payload(challenge)
+        assert qr_uri.startswith("upi://pay?")
+        decoded = parse_escalation_qr_payload(qr_uri)
+        assert decoded["challenge_id"] == "chal-qr-99"
+        assert decoded["amount_paise"] == 250_050
+        assert decoded["payee_vpa"] == "ondc-grocer@upi"
+        assert decoded["currency"] == "INR"
+
+        with pytest.raises(ValueError, match="Unsupported escalation QR URI"):
+            parse_escalation_qr_payload("https://evil.example/pay?pa=x@upi")
 
