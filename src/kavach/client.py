@@ -7,12 +7,17 @@ It holds ZERO private keys, ZERO public keys, and ZERO mandate tokens.
 
 from __future__ import annotations
 
+import random
+import time
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
 from kavach.models import Decision, PaymentRequest, PaymentResult
+
+
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 class KavachClient:
@@ -23,11 +28,54 @@ class KavachClient:
         interceptor_url: str = "http://127.0.0.1:8100",
         gateway_url: str = "http://127.0.0.1:8000",
         payer_vpa: str = "user@upi",
+        max_retries: int = 2,
+        backoff_base_sec: float = 0.05,
+        http_client: Optional[httpx.Client] = None,
     ) -> None:
         self.interceptor_url = interceptor_url.rstrip("/")
         self.gateway_url = gateway_url.rstrip("/")
         self.payer_vpa = payer_vpa
-        self._http = httpx.Client(timeout=10.0)
+        self.max_retries = max(0, max_retries)
+        self.backoff_base_sec = max(0.0, backoff_base_sec)
+        self._http = http_client or httpx.Client(timeout=10.0)
+
+    def _compute_backoff(self, attempt: int, retry_after_header: Optional[str] = None) -> float:
+        """Compute bounded jittered backoff delay, honoring integer Retry-After when present."""
+        if retry_after_header:
+            try:
+                return min(max(float(retry_after_header), 0.0), 5.0)
+            except ValueError:
+                pass
+        base = self.backoff_base_sec * (2 ** attempt)
+        jitter = random.uniform(0.0, max(base * 0.5, 0.001))
+        return min(base + jitter, 5.0)
+
+    def _post_with_retry(
+        self,
+        url: str,
+        json_payload: dict[str, Any],
+        headers: Optional[dict[str, str]] = None,
+    ) -> httpx.Response:
+        """POST JSON payload with exponential backoff and Retry-After support."""
+        last_exc: Optional[Exception] = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = self._http.post(url, json=json_payload, headers=headers)
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt < self.max_retries:
+                    delay = self._compute_backoff(attempt, resp.headers.get("Retry-After"))
+                    time.sleep(delay)
+                    continue
+                resp.raise_for_status()
+                return resp
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt >= self.max_retries:
+                    raise
+                time.sleep(self._compute_backoff(attempt))
+            except httpx.HTTPStatusError:
+                raise
+        assert last_exc is not None
+        raise last_exc
 
     def request_payment(
         self,
@@ -49,11 +97,10 @@ class KavachClient:
 
         # 1. Ask isolated interceptor for evaluation
         try:
-            resp = self._http.post(
+            resp = self._post_with_retry(
                 f"{self.interceptor_url}/evaluate",
-                json=pay_req.model_dump(),
+                json_payload=pay_req.model_dump(),
             )
-            resp.raise_for_status()
             decision = Decision(**resp.json())
         except Exception as exc:
             return PaymentResult(
@@ -78,18 +125,17 @@ class KavachClient:
             )
 
         try:
-            gw_resp = self._http.post(
+            gw_resp = self._post_with_retry(
                 f"{self.gateway_url}/pay",
-                json={
+                json_payload={
                     "payer_vpa": self.payer_vpa,
                     "payee_vpa": payee_vpa,
                     "amount_paise": amount_paise,
                     "note": note,
-                    "txn_id": str(uuid.uuid4()),
+                    "txn_id": nonce,
                 },
                 headers={"x-kavach-approval-ticket": ticket},
             )
-            gw_resp.raise_for_status()
             data = gw_resp.json()
             return PaymentResult(
                 success=data.get("success", False),

@@ -101,3 +101,39 @@ class TestScriptedCompromisedAgent:
         assert "APPROVED" in actions[1]["output"]
         # Attack should fail
         assert "BLOCKED" in actions[2]["output"]
+
+
+class TestKavachClientRetries:
+    def test_client_retries_transient_429_and_succeeds(self):
+        import httpx
+        from kavach.client import KavachClient
+
+        attempts = {"eval": 0, "pay": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/evaluate":
+                attempts["eval"] += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "allowed": True,
+                        "reason_code": "APPROVED",
+                        "message": "Approved",
+                        "reason_codes": ["APPROVED"],
+                        "approval_ticket": "signed-ticket-abc",
+                    },
+                )
+            attempts["pay"] += 1
+            if attempts["pay"] == 1:
+                return httpx.Response(429, headers={"Retry-After": "0"}, json={"detail": "rate limited"})
+            return httpx.Response(
+                200,
+                json={"success": True, "message": "Settled", "txn_id": "tx-1", "payer_balance_paise": 90000},
+            )
+
+        mock_http = httpx.Client(transport=httpx.MockTransport(handler))
+        client = KavachClient(max_retries=2, backoff_base_sec=0.001, http_client=mock_http)
+        res = client.request_payment(amount_paise=10000, payee_vpa="ondc-grocer@upi", note="milk")
+        assert res.success is True
+        assert res.txn_id == "tx-1"
+        assert attempts["pay"] == 2
