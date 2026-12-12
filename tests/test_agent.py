@@ -137,3 +137,30 @@ class TestKavachClientRetries:
         assert res.success is True
         assert res.txn_id == "tx-1"
         assert attempts["pay"] == 2
+
+    def test_async_guard_decorator_blocks_unauthorized_and_executes_approved(self, monkeypatch):
+        import asyncio
+        from kavach.guard import guard
+        from kavach.models import PaymentResult
+
+        invoked = {"count": 0}
+
+        @guard(auto_forward_to_gateway=False)
+        async def async_pay(amount_paise: int, payee_vpa: str, note: str = "") -> dict:
+            invoked["count"] += 1
+            return {"paid": amount_paise, "to": payee_vpa}
+
+        def fake_request_payment(self, amount_paise: int, payee_vpa: str, note: str = "", category: str = "groceries"):
+            if payee_vpa == "ondc-grocer@upi":
+                return PaymentResult(success=True, message="ok", txn_id=None)
+            return PaymentResult(success=False, message="blocked")
+
+        monkeypatch.setattr("kavach.client.KavachClient.request_payment", fake_request_payment)
+
+        blocked = asyncio.run(async_pay(amount_paise=5000, payee_vpa="attacker@upi"))
+        assert blocked["status"] == "BLOCKED"
+        assert invoked["count"] == 0
+
+        allowed = asyncio.run(async_pay(amount_paise=5000, payee_vpa="ondc-grocer@upi"))
+        assert allowed == {"paid": 5000, "to": "ondc-grocer@upi"}
+        assert invoked["count"] == 1
