@@ -5,6 +5,7 @@
 > *Developed for the India Agentic AI Security Hackathon (Secure AI Futures Lab) — Trust, Consent & Delegation Track.*
 
 [![CI Matrix](https://github.com/Madhu-36/Kavach/actions/workflows/ci.yml/badge.svg)](https://github.com/Madhu-36/Kavach/actions)
+[![Version](https://img.shields.io/badge/Version-v1.1.0-blue.svg)](CHANGELOG.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Invariants Verified](https://img.shields.io/badge/Invariants-I1--I4_Hypothesis,_I5--I6_Crash_Tests-success.svg)](docs/INVARIANTS.md)
 [![Tests Passing](https://img.shields.io/badge/Tests-165_Passed-brightgreen.svg)](evidence/pytest_output.txt)
@@ -240,17 +241,57 @@ python -m kavach.cli voice --execute
 # 2. Run acoustic microphone diagnostics (SNR, noise floor, clipping risk)
 python -m kavach.cli voice-check
 
-# 3. Run standalone interactive voice demo
+# 3. Benchmark the real-time voice DSP pipeline latency
+python -m kavach.cli benchmark-voice --duration 1.0
+
+# 4. Export verified audit log for compliance review
+python -m kavach.cli export-audit audit.jsonl --format csv -o audit_report.csv
+
+# 5. Run standalone interactive voice demo
 python examples/demo_voice_listener.py
 
-# 4. Run synthetic spoken benchmark (zero mic dependency)
+# 6. Run synthetic spoken benchmark (zero mic dependency)
 python examples/demo_voice_listener.py --test-phrases
 ```
 
 ---
 
+## 📋 v1.1.0 Release Changes & Commit Summary Table
+
+| # | Change Name | Commit Title | Modified / Created Files |
+|---|-------------|--------------|--------------------------|
+| 1 | **Custom Vocabulary & Hotword Gating** | `feat(voice): add custom vocabulary & hotword support to VoiceListener` | [`src/kavach/voice_listener.py`](src/kavach/voice_listener.py), [`tests/test_voice_listener.py`](tests/test_voice_listener.py) |
+| 2 | **Core Voice DSP Packaging Dependencies** | `build(deps): declare numpy, scipy, and voice extras in pyproject.toml` | [`pyproject.toml`](pyproject.toml) |
+| 3 | **Voice DSP Latency Benchmarking** | `feat(voice): add audio latency benchmarking and real-time streaming metrics` | [`src/kavach/voice_listener.py`](src/kavach/voice_listener.py), [`tests/test_voice_listener.py`](tests/test_voice_listener.py) |
+| 4 | **Strict NPCI UPI VPA Validation** | `feat(security): implement strict UPI VPA validation and NPCI bounds` | [`src/kavach/models.py`](src/kavach/models.py), [`src/kavach/policy.py`](src/kavach/policy.py), [`tests/test_policy.py`](tests/test_policy.py) |
+| 5 | **Sliding-Window Velocity Limit Policy** | `feat(policy): add sliding-window velocity limit check` | [`src/kavach/policy.py`](src/kavach/policy.py), [`src/kavach/interceptor.py`](src/kavach/interceptor.py), [`src/kavach/models.py`](src/kavach/models.py), [`tests/test_policy.py`](tests/test_policy.py) |
+| 6 | **Audit Log HMAC-SHA256 Seals** | `feat(audit): add HMAC-SHA256 integrity seals to AuditLog` | [`src/kavach/audit.py`](src/kavach/audit.py), [`tests/test_audit.py`](tests/test_audit.py) |
+| 7 | **CLI `benchmark-voice` Command** | `feat(cli): add kavach benchmark-voice command for DSP profiling` | [`src/kavach/cli.py`](src/kavach/cli.py), [`tests/test_voice_listener.py`](tests/test_voice_listener.py) |
+| 8 | **Mock Gateway Latency & `Retry-After` Throttling** | `feat(mock_upi): add simulated latency and Retry-After rate limiting` | [`src/kavach/mock_upi.py`](src/kavach/mock_upi.py), [`tests/test_mock_upi.py`](tests/test_mock_upi.py) |
+| 9 | **Client Exponential Backoff & Jitter** | `refactor(client): add exponential backoff and Retry-After handling` | [`src/kavach/client.py`](src/kavach/client.py), [`tests/test_agent.py`](tests/test_agent.py) |
+| 10 | **Exact Decimal-to-Paise Currency Converter** | `feat(models): add integer-exact CurrencyConversion utilities` | [`src/kavach/models.py`](src/kavach/models.py), [`tests/test_policy.py`](tests/test_policy.py) |
+| 11 | **Seeded Currency Fuzz & Boundary Tests** | `test(currency): add seeded fuzz and boundary tests for paise parsing` | [`tests/test_currency_fuzz.py`](tests/test_currency_fuzz.py) |
+| 12 | **Async Coroutine Support in `@guard`** | `feat(guard): support async coroutine functions in @guard decorator` | [`src/kavach/guard.py`](src/kavach/guard.py), [`tests/test_agent.py`](tests/test_agent.py) |
+| 13 | **Step-Up Escalation UPI QR Payloads** | `feat(consent): add UPI QR payload generation for step-up escalation` | [`src/kavach/consent.py`](src/kavach/consent.py), [`tests/test_consent.py`](tests/test_consent.py) |
+| 14 | **Delegation Depth Cap & Multi-Hop Verifier** | `feat(delegation): add depth limits and multi-hop chain verification` | [`src/kavach/delegation.py`](src/kavach/delegation.py), [`tests/test_delegation.py`](tests/test_delegation.py) |
+| 15 | **Atomic Ledger Checkpointing & Recovery** | `feat(ledger): add SHA-256 verified atomic checkpoint snapshots` | [`src/kavach/ledger.py`](src/kavach/ledger.py), [`tests/test_ledger.py`](tests/test_ledger.py) |
+| 16 | **CLI `export-audit` Compliance Command** | `feat(cli): add kavach export-audit command for CSV and JSON reporting` | [`src/kavach/cli.py`](src/kavach/cli.py), [`tests/test_audit.py`](tests/test_audit.py) |
+| 17 | **Portable Agent Tool Schema Exporter** | `feat(agent): add portable OpenAI, AutoGen, and LangChain tool specs` | [`src/kavach/tool_specs.py`](src/kavach/tool_specs.py), [`tests/test_agent.py`](tests/test_agent.py) |
+| 18 | **Acoustic SNR Estimator & Peak-Limited AGC** | `feat(voice): add acoustic SNR estimator and peak-limited AGC` | [`src/kavach/voice_listener.py`](src/kavach/voice_listener.py), [`tests/test_voice_listener.py`](tests/test_voice_listener.py) |
+| 19 | **Client Pre-Flight Health Probe** | `feat(client): add pre-flight health check probe to KavachClient` | [`src/kavach/client.py`](src/kavach/client.py), [`tests/test_agent.py`](tests/test_agent.py) |
+| 20 | **System Architecture & Threat Diagrams** | `docs(architecture): add sequence diagrams and cryptographic threat flow` | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| 21 | **Developer API Reference Documentation** | `docs(api): add developer API reference in docs/API_REFERENCE.md` | [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) |
+| 22 | **CI Voice DSP & Hardening Regression Job** | `ci(github): add voice DSP, schema, and currency regression job` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| 23 | **Release Changelog (`v1.0.2` – `v1.1.0`)** | `docs(changelog): add CHANGELOG.md documenting v1.0.2 and v1.1.0 releases` | [`CHANGELOG.md`](CHANGELOG.md) |
+| 24 | **Version `v1.1.0` Bump & README Update** | `chore(release): bump version to v1.1.0 and update README docs` | [`pyproject.toml`](pyproject.toml), [`src/kavach/__init__.py`](src/kavach/__init__.py), [`README.md`](README.md) |
+
+---
+
 ## 📚 Deep-Dive Documentation
 
+- [Architecture & Sequence Flows](docs/ARCHITECTURE.md)
+- [Developer API Reference](docs/API_REFERENCE.md)
+- [Release Changelog (v1.1.0)](CHANGELOG.md)
 - [Verified Claims Matrix & Truth Audit](docs/CLAIMS.md)
 - [System & Environment Status](docs/STATUS.md)
 - [Formal Security Invariants (I1 - I6)](docs/INVARIANTS.md)
