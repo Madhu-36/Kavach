@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import enum
 import re
-from decimal import Decimal
-from typing import Optional
+from decimal import Decimal, InvalidOperation
+from typing import Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -34,6 +34,46 @@ def validate_upi_vpa(vpa: str) -> str:
     if not is_valid_upi_vpa(vpa):
         raise ValueError(f"Invalid UPI VPA format: {vpa!r}")
     return vpa
+
+
+class CurrencyConversion:
+    """Exact decimal-to-integer paise currency utilities without binary floats."""
+
+    MAX_PAISE: int = 1_000_000_000
+
+    @staticmethod
+    def rupees_to_paise(amount: Union[int, str, Decimal]) -> int:
+        """Convert INR (int, Decimal, or numeric/₹ string) to positive integer paise."""
+        if isinstance(amount, bool) or isinstance(amount, float):
+            raise ValueError(f"Exact int, Decimal, or str required (got {type(amount).__name__})")
+        if isinstance(amount, int):
+            paise = amount * 100
+        elif isinstance(amount, (str, Decimal)):
+            raw = amount.strip().replace(",", "").lstrip("₹").strip() if isinstance(amount, str) else amount
+            try:
+                dec = Decimal(raw) if not isinstance(raw, Decimal) else raw
+            except InvalidOperation as exc:
+                raise ValueError(f"Unparseable INR currency value: {amount!r}") from exc
+            if not dec.is_finite():
+                raise ValueError("Non-finite Decimal value rejected")
+            scaled = dec * Decimal(100)
+            if scaled != scaled.to_integral_value():
+                raise ValueError(f"Sub-paisa precision not supported: {amount!r}")
+            paise = int(scaled)
+        else:
+            raise ValueError(f"Unsupported currency input type: {type(amount).__name__}")
+
+        if paise <= 0 or paise > CurrencyConversion.MAX_PAISE:
+            raise ValueError(f"Paise amount {paise} out of supported range (1..{CurrencyConversion.MAX_PAISE})")
+        return paise
+
+    @staticmethod
+    def paise_to_inr(paise: int) -> str:
+        """Format integer paise as an unambiguous INR currency string."""
+        if isinstance(paise, bool) or not isinstance(paise, int) or paise < 0:
+            raise ValueError(f"Invalid non-negative integer paise: {paise!r}")
+        rupees, rem = divmod(paise, 100)
+        return f"₹{rupees:,}.{rem:02d}"
 
 
 class MandateSpec(BaseModel):

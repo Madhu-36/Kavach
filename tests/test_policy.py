@@ -14,6 +14,7 @@ from kavach.issuer import generate_keypair, public_key_to_pem, sign_mandate
 from kavach.ledger import Ledger
 from kavach.audit import AuditLog
 from kavach.models import (
+    CurrencyConversion,
     Decision,
     MakePaymentInput,
     MandateSpec,
@@ -629,3 +630,24 @@ class TestVelocityLimits:
         d2, _ = ic.evaluate(PaymentRequest(amount_paise=60_000, payee_vpa="ondc-grocer@upi", category="groceries", nonce="v2"))
         assert d2.allowed is False
         assert ReasonCode.VELOCITY_LIMIT_EXCEEDED in d2.reason_codes
+
+
+# =====================================================================
+# 20. Exact Integer Paise Currency Conversion
+# =====================================================================
+
+class TestCurrencyConversion:
+    def test_rupees_to_paise_exact_decimal(self):
+        from decimal import Decimal
+        assert CurrencyConversion.rupees_to_paise("19.99") == 1999
+        assert CurrencyConversion.rupees_to_paise("₹1,500.50") == 150050
+        assert CurrencyConversion.rupees_to_paise(Decimal("499.05")) == 49905
+        assert CurrencyConversion.paise_to_inr(150050) == "₹1,500.50"
+
+    def test_rejects_float_bool_and_sub_paisa(self):
+        with pytest.raises(ValueError):
+            CurrencyConversion.rupees_to_paise(12.34)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            CurrencyConversion.rupees_to_paise(True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            CurrencyConversion.rupees_to_paise("10.999")
