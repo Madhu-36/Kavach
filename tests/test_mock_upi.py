@@ -131,3 +131,37 @@ class TestMockUPIGateway:
         )
         assert resp.status_code == 403
         assert "fail-closed" in resp.json()["detail"]
+
+    def test_simulated_rate_limit_and_retry_after_header(self, gateway, keys):
+        gateway.set_network_profile(latency_ms=1.0, rate_limit_max_requests=1, retry_after_sec=2)
+        app = create_app(gateway)
+        tc = TestClient(app)
+
+        t1 = sign_approval_ticket(
+            keys[0],
+            mandate_jti="m1",
+            payee_vpa="ondc-grocer@upi",
+            amount_paise=1000,
+            nonce="rl-1",
+        )
+        r1 = tc.post(
+            "/pay",
+            json={"payer_vpa": "user@upi", "payee_vpa": "ondc-grocer@upi", "amount_paise": 1000},
+            headers={"x-kavach-approval-ticket": t1},
+        )
+        assert r1.status_code == 200
+
+        t2 = sign_approval_ticket(
+            keys[0],
+            mandate_jti="m1",
+            payee_vpa="ondc-grocer@upi",
+            amount_paise=1000,
+            nonce="rl-2",
+        )
+        r2 = tc.post(
+            "/pay",
+            json={"payer_vpa": "user@upi", "payee_vpa": "ondc-grocer@upi", "amount_paise": 1000},
+            headers={"x-kavach-approval-ticket": t2},
+        )
+        assert r2.status_code == 429
+        assert r2.headers.get("Retry-After") == "2"

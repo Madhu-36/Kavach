@@ -43,10 +43,45 @@ class BalanceResponse(BaseModel):
 class MockUPIGateway:
     """In-memory UPI gateway with balance tracking and ticket verification."""
 
-    def __init__(self, interceptor_public_key: Optional[Ed25519PublicKey] = None) -> None:
+    def __init__(
+        self,
+        interceptor_public_key: Optional[Ed25519PublicKey] = None,
+        simulated_latency_ms: float = 0.0,
+        rate_limit_max_requests: Optional[int] = None,
+        rate_limit_window_sec: float = 10.0,
+        retry_after_sec: int = 1,
+    ) -> None:
         self._balances: dict[str, int] = {}
         self._interceptor_public_key = interceptor_public_key
         self._used_tickets: set[str] = set()
+        self.simulated_latency_ms = simulated_latency_ms
+        self.rate_limit_max_requests = rate_limit_max_requests
+        self.rate_limit_window_sec = rate_limit_window_sec
+        self.retry_after_sec = retry_after_sec
+        self._request_timestamps: list[float] = []
+
+    def set_network_profile(
+        self,
+        latency_ms: float = 0.0,
+        rate_limit_max_requests: Optional[int] = None,
+        retry_after_sec: int = 1,
+    ) -> None:
+        """Configure simulated NPCI switch latency and HTTP 429 throttling."""
+        self.simulated_latency_ms = latency_ms
+        self.rate_limit_max_requests = rate_limit_max_requests
+        self.retry_after_sec = retry_after_sec
+
+    def check_rate_limit(self, now: Optional[float] = None) -> bool:
+        """Return True if request is permitted under the configured switch rate limit."""
+        if self.rate_limit_max_requests is None or self.rate_limit_max_requests <= 0:
+            return True
+        ts = now if now is not None else time.time()
+        cutoff = ts - self.rate_limit_window_sec
+        self._request_timestamps = [t for t in self._request_timestamps if t >= cutoff]
+        if len(self._request_timestamps) >= self.rate_limit_max_requests:
+            return False
+        self._request_timestamps.append(ts)
+        return True
 
     def set_interceptor_public_key(self, public_key: Ed25519PublicKey) -> None:
         self._interceptor_public_key = public_key
@@ -152,6 +187,7 @@ class MockUPIGateway:
     def reset(self) -> None:
         self._balances.clear()
         self._used_tickets.clear()
+        self._request_timestamps.clear()
 
 
 # Default singleton gateway instance
@@ -173,6 +209,14 @@ def create_app(
         x_kavach_approval_ticket: str = Header(default=""),
         x_kavach_approval: str = Header(default=""),
     ) -> PayResponse:
+        if _gw.simulated_latency_ms > 0:
+            time.sleep(_gw.simulated_latency_ms / 1000.0)
+        if not _gw.check_rate_limit():
+            raise HTTPException(
+                status_code=429,
+                detail="NPCI UPI switch rate limit exceeded",
+                headers={"Retry-After": str(_gw.retry_after_sec)},
+            )
         ticket = x_kavach_approval_ticket or x_kavach_approval
         if not ticket:
             raise HTTPException(status_code=403, detail="Missing approval ticket header")
