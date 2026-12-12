@@ -761,6 +761,41 @@ class VoiceListener:
             "recommendation": status,
         }
 
+    def benchmark_latency(self, duration_sec: float = 1.0) -> dict[str, float]:
+        """Benchmark per-stage DSP latency and real-time factor on synthetic speech+noise audio."""
+        num_samples = max(int(duration_sec * self.config.samplerate), 1024)
+        t = np.linspace(0.0, duration_sec, num_samples, endpoint=False, dtype=np.float32)
+        rng = np.random.default_rng(42)
+        synth_speech = (0.5 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+        synth_noise = rng.normal(0.0, 0.05, num_samples).astype(np.float32)
+        composite = synth_speech + synth_noise
+
+        t0 = time.perf_counter()
+        despiked = self.despike_transients(composite)
+        t1 = time.perf_counter()
+        filtered = scipy.signal.sosfilt(self._sos, despiked)
+        t2 = time.perf_counter()
+        denoised = self.spectral_denoise(filtered, synth_noise)
+        t3 = time.perf_counter()
+        gated = self.apply_noise_gate(denoised, ambient_rms=0.05)
+        t4 = time.perf_counter()
+        _ = self.pre_emphasis_filter(gated)
+        t5 = time.perf_counter()
+
+        total_sec = t5 - t0
+        audio_sec = num_samples / float(self.config.samplerate)
+        return {
+            "duration_sec": round(audio_sec, 3),
+            "samples_processed": float(num_samples),
+            "despike_ms": round((t1 - t0) * 1000.0, 3),
+            "bandpass_ms": round((t2 - t1) * 1000.0, 3),
+            "spectral_denoise_ms": round((t3 - t2) * 1000.0, 3),
+            "noise_gate_ms": round((t4 - t3) * 1000.0, 3),
+            "pre_emphasis_ms": round((t5 - t4) * 1000.0, 3),
+            "total_ms": round(total_sec * 1000.0, 3),
+            "real_time_factor": round(total_sec / max(audio_sec, 1e-6), 5),
+        }
+
     def parse_payment_intent(self, transcript: str) -> SpokenPaymentIntent:
         """Extract structured Kavach action, payee VPA, amount, and note from transcript."""
         raw = transcript.strip()

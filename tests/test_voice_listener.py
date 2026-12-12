@@ -294,6 +294,23 @@ class TestAdvancedDSPAndDiagnostics:
         assert intent_wake.action == "make_payment"
         assert intent_wake.has_wake_word is True
 
+    def test_benchmark_latency_metrics(self, listener):
+        metrics = listener.benchmark_latency(duration_sec=0.5)
+        expected_keys = {
+            "duration_sec",
+            "samples_processed",
+            "despike_ms",
+            "bandpass_ms",
+            "spectral_denoise_ms",
+            "noise_gate_ms",
+            "pre_emphasis_ms",
+            "total_ms",
+            "real_time_factor",
+        }
+        assert expected_keys.issubset(metrics.keys())
+        assert metrics["total_ms"] >= 0.0
+        assert metrics["real_time_factor"] < 1.0  # Faster than real-time
+
 
 
 
