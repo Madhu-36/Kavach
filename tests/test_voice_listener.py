@@ -421,3 +421,18 @@ def test_cli_benchmark_voice_command():
     assert "Voice DSP Latency Benchmark" in result.stdout
     assert "Real-Time Factor" in result.stdout
 
+
+def test_estimate_snr_and_agc_normalization():
+    listener = VoiceListener()
+    sr = 16000
+    t = np.linspace(0, 0.5, sr // 2, endpoint=False, dtype=np.float32)
+    noise = np.random.default_rng(7).normal(0, 0.01, len(t)).astype(np.float32)
+    quiet_speech = (0.04 * np.sin(2 * np.pi * 400 * t)).astype(np.float32)
+
+    snr = listener.estimate_snr_db(quiet_speech + noise, noise_profile=noise)
+    assert snr > 6.0
+
+    normalized = listener.normalize_speech_level(quiet_speech, target_rms_dbfs=-20.0)
+    assert float(np.max(np.abs(normalized))) <= 0.96
+    assert float(np.sqrt(np.mean(normalized**2))) > float(np.sqrt(np.mean(quiet_speech**2)))
+

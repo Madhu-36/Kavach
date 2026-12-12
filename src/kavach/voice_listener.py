@@ -796,6 +796,43 @@ class VoiceListener:
             "real_time_factor": round(total_sec / max(audio_sec, 1e-6), 5),
         }
 
+    def estimate_snr_db(
+        self,
+        audio: np.ndarray,
+        noise_profile: Optional[np.ndarray] = None,
+    ) -> float:
+        """Estimate Signal-to-Noise Ratio (dB) comparing filtered audio energy against noise floor."""
+        if len(audio) == 0:
+            return 0.0
+        sig_rms = float(np.sqrt(np.mean(np.square(audio.astype(np.float32)))))
+        if noise_profile is not None and len(noise_profile) > 0:
+            noise_rms = float(np.sqrt(np.mean(np.square(noise_profile.astype(np.float32)))))
+        else:
+            noise_rms = float(self.ambient_energy)
+        noise_rms = max(noise_rms, 1e-6)
+        if sig_rms <= noise_rms:
+            return 0.0
+        return round(float(20.0 * np.log10(sig_rms / noise_rms)), 2)
+
+    def normalize_speech_level(
+        self,
+        audio: np.ndarray,
+        target_rms_dbfs: float = -20.0,
+    ) -> np.ndarray:
+        """Apply peak-limited automatic gain control (AGC) to bring quiet speech to target RMS dBFS."""
+        if len(audio) == 0:
+            return audio
+        data = audio.astype(np.float32)
+        rms = float(np.sqrt(np.mean(np.square(data))))
+        peak = float(np.max(np.abs(data)))
+        if rms < 1e-6 or peak < 1e-6:
+            return data
+        target_rms = 10.0 ** (target_rms_dbfs / 20.0)
+        desired_gain = target_rms / rms
+        max_safe_gain = 0.95 / peak
+        gain = min(desired_gain, max_safe_gain, 20.0)
+        return np.clip(data * gain, -1.0, 1.0)
+
     def parse_payment_intent(self, transcript: str) -> SpokenPaymentIntent:
         """Extract structured Kavach action, payee VPA, amount, and note from transcript."""
         raw = transcript.strip()
