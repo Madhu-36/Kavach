@@ -5,10 +5,13 @@ Thread-safe, in-memory with optional JSON persistence.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
 class Ledger:
@@ -60,4 +63,37 @@ class Ledger:
                 self._data.pop(jti, None)
             else:
                 self._data.clear()
+            self._save()
+
+    def create_checkpoint(self, checkpoint_path: Path) -> dict[str, Any]:
+        """Write an atomic SHA-256 verified snapshot of ledger balances."""
+        with self._lock:
+            canonical_data = json.dumps(self._data, sort_keys=True)
+            checksum = hashlib.sha256(canonical_data.encode("utf-8")).hexdigest()
+            envelope = {
+                "version": 1,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "sha256": checksum,
+                "data": self._data,
+            }
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = checkpoint_path.with_suffix(checkpoint_path.suffix + ".tmp")
+            tmp_path.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+            os.replace(tmp_path, checkpoint_path)
+            return envelope
+
+    def restore_checkpoint(self, checkpoint_path: Path) -> None:
+        """Verify checkpoint SHA-256 integrity and atomically restore ledger state."""
+        if not checkpoint_path.exists():
+            raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
+        envelope = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        data = envelope.get("data")
+        expected_hash = envelope.get("sha256", "")
+        if not isinstance(data, dict):
+            raise ValueError("Invalid checkpoint structure: missing data dictionary")
+        computed = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
+        if computed != expected_hash:
+            raise ValueError("Checkpoint SHA-256 checksum mismatch (tampering detected)")
+        with self._lock:
+            self._data = {str(k): dict(v) for k, v in data.items()}
             self._save()
