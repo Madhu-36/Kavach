@@ -8,6 +8,7 @@ Hardened for Phase 2 to store all violated reason codes and approval ticket IDs.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import threading
 from datetime import datetime, timezone
@@ -23,9 +24,10 @@ _GENESIS_HASH = "0" * 64  # The prev_hash of the first entry.
 class AuditLog:
     """Append-only, hash-chained JSONL audit log."""
 
-    def __init__(self, path: Optional[Path] = None) -> None:
+    def __init__(self, path: Optional[Path] = None, hmac_key: Optional[bytes] = None) -> None:
         self._lock = threading.Lock()
         self._path = path
+        self._hmac_key = hmac_key
         self._seq = 0
         self._last_hash = _GENESIS_HASH
         self._entries: list[AuditEntry] = []
@@ -125,6 +127,25 @@ class AuditLog:
                 return False
             prev_hash = entry.entry_hash
         return True
+
+    def seal_chain(self, hmac_key: Optional[bytes] = None) -> str:
+        """Compute an HMAC-SHA256 non-repudiation seal over the current log tip and entry count."""
+        key = hmac_key or self._hmac_key
+        if not key:
+            raise ValueError("HMAC key is required to generate an audit seal.")
+        with self._lock:
+            msg = f"{len(self._entries)}:{self._last_hash}".encode("utf-8")
+            return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+    def verify_seal(self, signature: str, hmac_key: Optional[bytes] = None) -> bool:
+        """Verify log hash-chain integrity and compare HMAC seal in constant time."""
+        key = hmac_key or self._hmac_key
+        if not key or not signature:
+            return False
+        if not self.verify_chain():
+            return False
+        expected = self.seal_chain(hmac_key=key)
+        return hmac.compare_digest(expected, signature)
 
     @staticmethod
     def verify(path: Path) -> tuple[bool, str]:

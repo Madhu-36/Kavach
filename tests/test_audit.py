@@ -103,3 +103,20 @@ class TestAuditLogAppend:
         )
         assert len(log.entries) == 1
         assert log.entries[0].decision.allowed is False
+
+    def test_hmac_integrity_seal_and_tamper_detection(self, populated_log, log_path):
+        secret = b"kavach-audit-hmac-secret-v1"
+        seal = populated_log.seal_chain(hmac_key=secret)
+        assert len(seal) == 64
+        assert populated_log.verify_seal(seal, hmac_key=secret) is True
+        assert populated_log.verify_seal(seal, hmac_key=b"wrong-key") is False
+
+        # Tampering the log breaks both chain verification and seal
+        lines = log_path.read_text(encoding="utf-8").splitlines()
+        entry = json.loads(lines[0])
+        entry["payment"]["amount_paise"] = 1
+        lines[0] = json.dumps(entry)
+        log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        reloaded = AuditLog(path=log_path, hmac_key=secret)
+        assert reloaded.verify_seal(seal) is False
