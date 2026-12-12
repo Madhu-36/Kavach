@@ -15,6 +15,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        exclude:
+          - os: macos-latest
+            python-version: "3.11"
         include:
           - os: ubuntu-latest
             python-version: "3.14-dev"
@@ -101,3 +104,30 @@ jobs:
       - name: Tear down topology
         if: always()
         run: docker compose down -v
+
+  voice-and-hardening:
+    name: Voice DSP & Tool Schema Regression (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run voice DSP, currency fuzz, and ledger checkpoint suites
+        run: |
+          python -m pytest tests/test_voice_listener.py tests/test_currency_fuzz.py tests/test_ledger.py -v
+
+      - name: Verify CLI benchmark and zero-leak tool schemas
+        run: |
+          kavach benchmark-voice --duration 0.25
+          python -c "from kavach.tool_specs import export_openai_tools; tools = export_openai_tools(); assert len(tools) == 2"
