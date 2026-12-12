@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import sys
 from pathlib import Path
@@ -276,6 +278,65 @@ def benchmark_voice(
     table.add_row("Total DSP Pipeline", f"[bold]{metrics['total_ms']:.3f} ms[/bold]")
     table.add_row("Real-Time Factor (RTF)", f"[bold cyan]{metrics['real_time_factor']:.5f}x[/bold cyan]")
     console.print(table)
+
+
+@app.command(name="export-audit")
+def export_audit(
+    log_file: Path = typer.Argument(help="Path to hash-chained audit log JSONL file"),
+    fmt: str = typer.Option("csv", "--format", "-f", help="Export format: 'csv' or 'json'"),
+    output_file: Optional[Path] = typer.Option(None, "--output", "-o", help="Output file path"),
+    allow_unverified: bool = typer.Option(False, "--allow-unverified", help="Allow exporting even if chain verification fails"),
+) -> None:
+    """Export a hash-verified Kavach audit log to CSV or JSON for compliance review."""
+    is_valid, message = AuditLog.verify(log_file)
+    if not is_valid and not allow_unverified:
+        rprint(f"[red]✗ Refusing export — integrity check failed: {message}[/red]")
+        raise typer.Exit(1)
+
+    log = AuditLog(path=log_file)
+    fmt_lower = fmt.lower().strip()
+    if fmt_lower == "json":
+        payload = [entry.model_dump(mode="json") for entry in log.entries]
+        rendered = json.dumps(payload, indent=2)
+    elif fmt_lower == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "seq",
+            "timestamp",
+            "mandate_jti",
+            "payee_vpa",
+            "amount_paise",
+            "category",
+            "allowed",
+            "reason_code",
+            "approval_ticket_id",
+            "entry_hash",
+        ])
+        for entry in log.entries:
+            writer.writerow([
+                entry.seq,
+                entry.timestamp,
+                entry.mandate_jti,
+                entry.payment.payee_vpa,
+                entry.payment.amount_paise,
+                entry.payment.category,
+                entry.decision.allowed,
+                entry.decision.reason_code.value,
+                entry.approval_ticket_id or "",
+                entry.entry_hash,
+            ])
+        rendered = buf.getvalue()
+    else:
+        rprint(f"[red]✗ Unsupported format '{fmt}'. Use 'csv' or 'json'.[/red]")
+        raise typer.Exit(1)
+
+    if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(rendered, encoding="utf-8")
+        rprint(f"[green]✓ Exported {len(log.entries)} entries to {output_file}[/green]")
+    else:
+        typer.echo(rendered)
 
 
 if __name__ == "__main__":

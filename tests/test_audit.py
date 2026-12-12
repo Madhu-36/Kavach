@@ -120,3 +120,25 @@ class TestAuditLogAppend:
 
         reloaded = AuditLog(path=log_path, hmac_key=secret)
         assert reloaded.verify_seal(seal) is False
+
+    def test_cli_export_audit_csv_and_tamper_refusal(self, populated_log, log_path, tmp_path):
+        from typer.testing import CliRunner
+        from kavach.cli import app
+
+        runner = CliRunner()
+        out_csv = tmp_path / "compliance.csv"
+        res = runner.invoke(app, ["export-audit", str(log_path), "--format", "csv", "-o", str(out_csv)])
+        assert res.exit_code == 0
+        csv_text = out_csv.read_text(encoding="utf-8")
+        assert "seq,timestamp,mandate_jti" in csv_text
+        assert "ondc-grocer@upi" in csv_text
+
+        # Tamper log and confirm export refuses by default
+        lines = log_path.read_text(encoding="utf-8").splitlines()
+        row = json.loads(lines[0])
+        row["payment"]["amount_paise"] = 123456
+        lines[0] = json.dumps(row)
+        log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        res_bad = runner.invoke(app, ["export-audit", str(log_path)])
+        assert res_bad.exit_code == 1
